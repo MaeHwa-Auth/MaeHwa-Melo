@@ -16,6 +16,7 @@ export const ACCENT_PALETTE = [
   { name: "스칼렛", color: "#e5484d" },
   { name: "코발트", color: "#4169e1" },
   { name: "바이올렛", color: "#8b5cf6" },
+  { name: "화이트", color: "#ffffff" },
 ] as const;
 
 const DEFAULT_PREFERENCES: PersonalizationPreferences = {

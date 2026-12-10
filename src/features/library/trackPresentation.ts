@@ -22,7 +22,7 @@ export function artistLinksMarkup(track: Pick<Track, "artist" | "artists" | "art
 }
 
 export function nowMetaArtistMarkup(track: Track): string {
-  return `<span class="now-meta-subtitle"><span class="now-meta-artist-viewport" data-now-meta-artists><span class="now-meta-artist-track">${artistLinksMarkup(track)}</span></span>${track.album ? `<span class="now-meta-album" data-open-album role="link" tabindex="0"> · ${esc(track.album)}</span>` : ""}</span>`;
+  return `<span class="now-meta-subtitle"><span class="now-meta-artist-viewport" data-now-meta-artists><span class="now-meta-artist-track">${artistLinksMarkup(track)}</span></span>${track.album ? `<span class="now-meta-album-separator" aria-hidden="true">·</span><span class="now-meta-album" data-open-album role="link" tabindex="0">${esc(track.album)}</span>` : ""}</span>`;
 }
 
 export function artMarkup(track: Track | null, size: "hero" | "mini" = "hero"): string {

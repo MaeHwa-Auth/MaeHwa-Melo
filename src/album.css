@@ -63,7 +63,6 @@
 .spotify-sidebar-playlist-cover .ui-icon{width:15px;height:15px}
 .spotify-sidebar-playlist-open{display:block;flex:1 1 auto;min-width:0;overflow:hidden}
 .spotify-sidebar-playlist-open>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.spotify-sidebar-playlist-cover:hover,.spotify-sidebar-playlist-cover:focus-visible{filter:brightness(1.12);outline:2px solid rgba(224,178,139,.8);outline-offset:2px}
 .spotify-sidebar-library-item{display:flex;flex:0 0 auto;align-items:center;gap:11px;width:100%;min-width:0;min-height:54px;padding:6px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:#a6a29a;text-align:left;font-size:12px;transition:background .18s ease,color .18s ease,border-color .18s ease}
 .spotify-sidebar-library-item:hover,.spotify-sidebar-library-item:focus-visible{background:rgba(231,221,201,.07);color:#f1ece3}
 .spotify-sidebar-library-item>span:last-child{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

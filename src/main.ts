@@ -68,6 +68,7 @@ import { mergeTracks } from "./features/library/mergeTracks";
 import { readRecentTrackIds, recordRecentTrack, resolveRecentTracks } from "./features/library/recentTracks";
 import { artistLabel, artMarkup } from "./features/library/trackPresentation";
 import { persistPlaybackState, readRestoreState } from "./features/playback/persistence";
+import { persistTabState, readSavedTabState, restorablePage } from "./features/navigation/tabPersistence";
 import { initAppUpdater } from "./services/appUpdater";
 import { applyPersonalizationPreferences, updatePersonalizationPreference } from "./services/personalization";
 import type { RestoreState } from "./features/playback/persistence";
@@ -107,12 +108,13 @@ interface NavigationEntry {
 const localPlayer = new LocalPlayer();
 const spotifyPlayer = new SpotifyPlayer();
 let restoreState = readRestoreState();
+const savedTabState = readSavedTabState();
 let playbackPlaylistId: string | null = restoreState.playlistId ?? null;
 let tracks: Track[] = savedTracks();
 let folders = savedFolders();
 let favoriteIds = favorites();
 let favoriteTracks = savedFavoriteTracks();
-let page: Page = "home";
+let page: Page = savedTabState.page;
 let activeArtist = "";
 let activeArtistId = "";
 let activeArtistProfile: SpotifyArtistProfile | null = null;
@@ -125,7 +127,7 @@ let albumCoverFocusTarget: HTMLElement | null = null;
 let artistReturnPage: Page = "home";
 let albumView: SpotifyAlbumDetails | null = null;
 let albumReturnPage: Page = "home";
-let filter: SourceFilter = "all";
+let filter: SourceFilter = savedTabState.filter;
 let libraryQuery = "";
 let albumQuery = "";
 let sidebarCompact = (() => { try { return localStorage.getItem("maehwa.sidebar-compact.v1") === "true"; } catch { return false; } })();
@@ -147,10 +149,10 @@ let spotifyTracks: Track[] = [];
 let spotifyPlaylistList: { id: string; name: string; description?: string; owner?: { display_name?: string }; images?: { url: string }[]; tracks?: { total?: number }; public?: boolean | null }[] = [];
 let spotifyFollowingList: SpotifyTopArtist[] = [];
 let spotifySavedAlbumList: SpotifySavedAlbum[] = [];
-let selectedPlaylistId: string | null = null;
+let selectedPlaylistId: string | null = savedTabState.selectedPlaylistId;
 let selectedPlaylistTracks: Track[] = [];
 let playbackPlaylistName = "내 라이브러리";
-let favoritesOnly = false;
+let favoritesOnly = savedTabState.favoritesOnly;
 let playQueue: Track[] = [];
 let shuffleHistory: Track[] = [];
 let shuffleHistoryIndex = -1;
@@ -189,7 +191,39 @@ let spotifyReady = false;
 let lastRenderedPage: Page | undefined;
 let navigationHistory: NavigationEntry[] = [];
 let navigationHistoryIndex = -1;
+let restoredTabScroll = false;
+let tabPersistenceTimer = 0;
 const app = document.querySelector<HTMLDivElement>("#app")!;
+
+function persistCurrentTab(): void {
+  const main = app.querySelector<HTMLElement>(".main-content");
+  persistTabState({
+    page: restorablePage(page, albumReturnPage, artistReturnPage),
+    filter,
+    favoritesOnly,
+    selectedPlaylistId,
+    scrollTop: main?.scrollTop ?? savedTabState.scrollTop,
+  });
+}
+
+function scheduleTabPersistence(): void {
+  window.clearTimeout(tabPersistenceTimer);
+  tabPersistenceTimer = window.setTimeout(persistCurrentTab, 180);
+}
+
+function restoreSavedTabScroll(): void {
+  const main = app.querySelector<HTMLElement>(".main-content");
+  if (main) main.scrollTop = savedTabState.scrollTop;
+}
+
+async function restoreSavedSpotifyPlaylist(): Promise<void> {
+  const id = savedTabState.selectedPlaylistId;
+  if (savedTabState.page !== "library" || savedTabState.filter !== "spotify" || !id || id === "liked-songs") return;
+  if (!spotifyPlaylistList.some((playlist) => playlist.id === id)) return;
+  await loadPlaylist(id, false, false, false);
+  restoreSavedTabScroll();
+  persistCurrentTab();
+}
 
 function currentNavigationEntry(): NavigationEntry {
   return { page, filter, favoritesOnly, selectedPlaylistId, selectedPlaylistTracks: [...selectedPlaylistTracks], albumView, albumReturnPage, activeArtist, activeArtistId, activeArtistProfile, artistProfileError, artistReturnPage };
@@ -206,11 +240,13 @@ function syncNavigationHistory(): void {
     // Artist profiles load asynchronously, so the original artist entry may
     // otherwise keep a null profile when navigating back from an album.
     navigationHistory[navigationHistoryIndex] = next;
+    persistCurrentTab();
     return;
   }
   navigationHistory = navigationHistory.slice(0, navigationHistoryIndex + 1);
   navigationHistory.push(next);
   navigationHistoryIndex = navigationHistory.length - 1;
+  persistCurrentTab();
 }
 
 function moveNavigationHistory(offset: -1 | 1): void {
@@ -240,6 +276,16 @@ function renderCenterForNavigation(): void {
   main.innerHTML = pageRenderer.renderPage();
   main.scrollTop = 0;
   lastRenderedPage = page;
+  const sidebar = app.querySelector<HTMLElement>(".sidebar");
+  if (sidebar) {
+    sidebar.querySelector(".spotify-playlist-section")?.remove();
+    const playlistMarkup = renderSpotifySidebarPlaylists();
+    sidebar.querySelector(".home-side-rule + .side-group")?.insertAdjacentHTML("afterend", playlistMarkup);
+    sidebar.querySelectorAll<HTMLButtonElement>(".spotify-sidebar-playlists [data-playlist]").forEach((button) => {
+      button.addEventListener("click", () => void loadPlaylist(button.dataset.playlist!, true, true, true));
+    });
+    refreshCustomScrollbars(sidebar);
+  }
   app.querySelectorAll<HTMLElement>(".sidebar [data-page]").forEach((button) => {
     const destination = button.dataset.page as Page | undefined;
     const selected = destination === "library"
@@ -284,6 +330,9 @@ function renderCenterForNavigation(): void {
   bindEvents(true);
   captureNativeTooltips(app);
   markOverflowingAlbumTitles();
+  if (page === "library" && selectedPlaylistId) {
+    window.requestAnimationFrame(() => scrollToCurrentTrack());
+  }
 }
 const spotifySearchDropdown = createSpotifySearchDropdown({
   app,
@@ -1038,6 +1087,11 @@ function render(): void {
   renderLifecycle.finish(beforeRender.scrollTop, beforeRender.existingNowPlayingSlot);
   const mainContent = app.querySelector<HTMLElement>(".main-content");
   if (mainContent) {
+    if (!restoredTabScroll) {
+      mainContent.scrollTop = savedTabState.scrollTop;
+      restoredTabScroll = true;
+    }
+    mainContent.addEventListener("scroll", scheduleTabPersistence, { passive: true });
     const updatePlaylistStickyCover = (): void => {
       const cover = mainContent.querySelector<HTMLElement>("[data-playlist-cover-enlarge]");
       const sticky = mainContent.querySelector<HTMLElement>("[data-playlist-sticky-cover]");
@@ -1089,6 +1143,7 @@ function render(): void {
     mainContent.addEventListener("scroll", updatePlaylistStickyCover, { passive: true });
     updatePlaylistStickyCover();
   }
+  persistCurrentTab();
 }
 
 function clearPlaylistSelection(): void {
@@ -1137,6 +1192,7 @@ function renderPlaylistSelection(): void {
   markOverflowingAlbumTitles();
   observeResponsiveLayout(app, panelControls.isResizingPanel, markOverflowingAlbumTitles);
   main.dispatchEvent(new Event("scroll"));
+  persistCurrentTab();
 }
 
 function sortLibraryTracks(items: Track[], enabled: boolean): Track[] {
@@ -1625,7 +1681,18 @@ function addFolder(): Promise<void> { return localImport.addFolder(); }
 function addAudioFiles(): Promise<void> { return localImport.addAudioFiles(); }
 function rescan(folder: string): Promise<void> { return localImport.rescan(folder); }
 
-function connectSpotify(switchPage = true): Promise<void> { return spotifyConnection(switchPage); }
+async function connectSpotify(switchPage = true): Promise<void> {
+  await spotifyConnection(switchPage);
+  if (!switchPage) {
+    page = savedTabState.page;
+    filter = savedTabState.filter;
+    favoritesOnly = savedTabState.favoritesOnly;
+    selectedPlaylistId = savedTabState.selectedPlaylistId;
+    selectedPlaylistTracks = [];
+    render();
+  }
+  await restoreSavedSpotifyPlaylist();
+}
 
 async function playTrack(track: Track, queue: Track[] = [track], displayContext?: string): Promise<void> { return trackPlayback(track, queue, displayContext); }
 
@@ -1693,7 +1760,7 @@ startAppLifecycle({
   spotifyConnected,
   startLiveViewer: () => spotifyViewerSync.start(),
   stopLiveViewer: () => spotifyViewerSync.stop(),
-  persistPlayback,
+  persistPlayback: () => { persistPlayback(); persistCurrentTab(); },
   destroyPlayers: () => { localPlayer.destroy(); spotifyPlayer.destroy(); },
 });
 

@@ -30,7 +30,7 @@ function makeControl(host: HTMLElement, axis: Axis): ScrollbarControl {
   const thumb = document.createElement("div");
   element.className = `custom-scrollbar custom-scrollbar-${axis}`;
   const playlistScrollbar = host.classList.contains("spotify-sidebar-playlists");
-  if (playlistScrollbar) element.classList.add("custom-scrollbar-playlists");
+  if (playlistScrollbar) element.classList.add("custom-scrollbar-playlists", "custom-scrollbar-playlist-track");
   element.setAttribute("aria-hidden", "true");
   thumb.className = `custom-scrollbar-thumb custom-scrollbar-thumb-${axis}`;
   if (playlistScrollbar) thumb.classList.add("custom-scrollbar-playlists");
@@ -51,8 +51,10 @@ function makeControl(host: HTMLElement, axis: Axis): ScrollbarControl {
     playlistHideTimer = window.setTimeout(() => setPlaylistScrollbarVisible(false), 260);
   };
   if (playlistScrollbar) {
-    host.addEventListener("mouseenter", keepPlaylistScrollbarVisible);
-    host.addEventListener("mouseleave", schedulePlaylistScrollbarHide);
+    const sidebar = host.closest<HTMLElement>(".sidebar");
+    const hoverTarget = sidebar ?? host;
+    hoverTarget.addEventListener("mouseenter", keepPlaylistScrollbarVisible);
+    hoverTarget.addEventListener("mouseleave", schedulePlaylistScrollbarHide);
     for (const rail of [element, thumb]) {
       rail.addEventListener("mouseenter", keepPlaylistScrollbarVisible);
       rail.addEventListener("mouseleave", schedulePlaylistScrollbarHide);
@@ -155,10 +157,10 @@ function updateControl(host: HTMLElement, control?: ScrollbarControl): void {
     const playlistRail = host.classList.contains("spotify-sidebar-playlists");
     const compactSidebar = playlistRail && host.closest(".sidebar")?.classList.contains("is-compact");
     const railWidth = playlistRail ? 4 : adjacentPanel ? 6 : 8;
-    // Keep the Spotify playlist rail on the sidebar's inner left edge. Other
-    // vertical rails stay aligned to the right edge of their scroll hosts.
+    // Keep the compact Spotify rail beside its icon stack; in the expanded
+    // sidebar, align it to the playlist area's right edge like other rails.
     const railLeft = playlistRail
-      ? Math.max(0, rect.left - (compactSidebar ? 5 : 6))
+      ? compactSidebar ? Math.max(0, rect.left - 5) : rect.right + 4
       : (panelLeft !== undefined ? Math.min(rect.right, panelLeft) : rect.right) - railWidth;
     control.element.style.left = `${railLeft}px`;
     control.element.style.top = `${rect.top + 3}px`;

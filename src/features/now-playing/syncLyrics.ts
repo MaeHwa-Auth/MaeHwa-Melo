@@ -34,7 +34,10 @@ export function createSyncedLyricsUpdater(options: SyncedLyricsOptions): () => v
     if (changed) options.setActiveIndex(nextIndex);
     const container = options.app.querySelector<HTMLElement>("[data-lyrics-scroll]");
     const lines = container?.querySelectorAll<HTMLElement>("[data-lyric-index]");
-    if (changed) lines?.forEach((line) => line.classList.toggle("active", Number(line.dataset.lyricIndex) === nextIndex));
+    if (changed) lines?.forEach((line) => {
+      const isWordSyncedLine = Boolean(line.querySelector("[data-word-time]"));
+      line.classList.toggle("active", !isWordSyncedLine && Number(line.dataset.lyricIndex) === nextIndex);
+    });
     if (lyrics.wordSynced && lines) {
       lines.forEach((line) => {
         const words = line.querySelectorAll<HTMLElement>("[data-word-time]");
