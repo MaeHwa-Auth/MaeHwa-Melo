@@ -4,6 +4,7 @@ interface PanelSizingOptions {
   closeNowPlaying: () => void;
   windowWidth: () => number;
   setSidebarCompactState: (compact: boolean) => void;
+  setSidebarMaximized: (maximized: boolean, persist?: boolean) => void;
   setNowPlayingWidthState: (width: number) => void;
   maxNowPlayingWidth: () => number;
   expandedSidebarWidth: () => number;
@@ -19,7 +20,7 @@ export function createPanelSizing(options: PanelSizingOptions) {
   }
 
   function setSidebarCompact(compact: boolean, persist = true): void {
-    if (!compact && options.nowPlayingOpen() && options.windowWidth() <= 1000) options.closeNowPlaying();
+    options.setSidebarMaximized(false, persist);
     options.setSidebarCompactState(compact);
     const sidebar = options.app.querySelector<HTMLElement>(".sidebar");
     sidebar?.classList.toggle("is-compact", compact);

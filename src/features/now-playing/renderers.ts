@@ -33,7 +33,9 @@ export function renderLyricsCard(options: LyricsRendererOptions): string {
     : error ? `<p class="lyrics-message">가사를 불러오지 못했습니다.</p>`
       : !currentLyrics ? `<p class="lyrics-message">등록된 가사가 없습니다.</p>`
         : currentLyrics.lines.map((line, index) => currentLyrics.synced
-          ? `<button type="button" class="lyrics-line synced" data-lyric-index="${index}" data-lyric-time="${line.time ?? 0}" aria-label="${esc(line.text)}로 이동">${showWordSync && line.words?.length ? line.words.map((word, wordIndex) => `<span class="lyric-word" data-word-index="${wordIndex}" data-word-time="${word.time}">${esc(word.text)}</span>`).join("") : esc(line.text)}</button>`
+          ? showWordSync && line.words?.length
+            ? `<div class="lyrics-line synced word-synced" data-lyric-index="${index}" data-lyric-time="${line.time ?? 0}">${line.words.map((word, wordIndex) => `<button type="button" class="lyric-word" data-word-index="${wordIndex}" data-word-time="${word.time}" aria-label="${esc(word.text.trim())} 재생 시점으로 이동">${esc(word.text)}</button>`).join("")}</div>`
+            : `<button type="button" class="lyrics-line synced" data-lyric-index="${index}" data-lyric-time="${line.time ?? 0}" aria-label="${esc(line.text)}로 이동">${esc(line.text)}</button>`
           : `<p class="lyrics-line">${esc(line.text)}</p>`).join("");
   const syncLabel = currentLyrics?.wordSynced ? `<button class="lyrics-mode-toggle" type="button" data-lyrics-mode aria-label="${wordMode ? "문장 싱크로" : "단어 싱크로"} 변경" title="단어/문장 싱크 전환">${wordMode ? "단어 싱크" : "문장 싱크"}</button>` : currentLyrics?.synced ? `<small>싱크</small>` : currentLyrics ? `<small>일반 가사</small>` : "";
   return `<section class="now-playing-lyrics"><div class="lyrics-heading"><strong>가사</strong>${matched ? syncLabel : ""}</div><div class="lyrics-scroll" data-lyrics-scroll>${content}</div></section>`;

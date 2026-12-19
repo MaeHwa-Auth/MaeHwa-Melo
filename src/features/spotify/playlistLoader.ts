@@ -17,7 +17,9 @@ interface PlaylistLoaderOptions {
 }
 
 export function createPlaylistLoader(options: PlaylistLoaderOptions) {
-  return async function loadPlaylist(id: string, notify = true, switchPage = true, autoScrollToTrack = false): Promise<void> {
+  let request = 0;
+  async function loadPlaylist(id: string, notify = true, switchPage = true, autoScrollToTrack = false): Promise<void> {
+    const currentRequest = ++request;
     if (id === "liked-songs") {
       const tracks = [...options.likedTracks()];
       options.setSelectedPlaylistId(id);
@@ -37,6 +39,7 @@ export function createPlaylistLoader(options: PlaylistLoaderOptions) {
     try {
       console.log("[playlist] selecting", id);
       const playlistTracks = await spotifyPlaylistTracks(id);
+      if (currentRequest !== request) return;
       console.log("[playlist] fetched", playlistTracks.length, "tracks");
       options.setSelectedPlaylistId(id);
       options.setSelectedPlaylistTracks(playlistTracks);
@@ -52,8 +55,11 @@ export function createPlaylistLoader(options: PlaylistLoaderOptions) {
       }
       options.showNotice(`${playlistTracks.length}곡의 플레이리스트를 불러왔습니다.`);
     } catch (error) {
+      if (currentRequest !== request) return;
       console.error("[playlist] failed", error);
       options.showNotice(error instanceof Error ? error.message : "플레이리스트 조회에 실패했습니다.");
     }
-  };
+  }
+  loadPlaylist.cancel = () => { request++; };
+  return loadPlaylist;
 }

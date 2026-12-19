@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { LocalPlayer } from "./player/LocalPlayer";
 import { favorites, isTauriRuntime, persistLibrary, savedFavoriteTracks, savedFolders, savedTracks, saveFavoriteTracks, saveFavorites } from "./services/library";
-import { disconnectSpotify, hasSpotifyClientId, loginSpotify, spotifyAlbumTracks, spotifyArtistProfile, spotifyConnected, spotifyHasPlaylistWriteScope, spotifyPlaylistTracks, SpotifyPlayer } from "./services/spotify";
+import { disconnectSpotify, hasSpotifyClientId, loginSpotify, spotifyAlbumTracks, spotifyArtistProfile, spotifyConnected, spotifyCurrentUser, spotifyHasPlaylistWriteScope, spotifyPlaylistTracks, spotifyRecentlyPlayed, spotifyTopArtists, spotifyTopTracks, SpotifyPlayer } from "./services/spotify";
 import type { SpotifyAlbumDetails, SpotifyArtistProfile, SpotifySavedAlbum, SpotifyTopArtist } from "./services/spotify";
 import type { AppPage } from "./types";
 import { findLyrics } from "./services/lrclib";
@@ -92,6 +92,8 @@ applyPersonalizationPreferences();
 type Page = AppPage;
 type SourceFilter = "all" | "local" | "spotify";
 interface NavigationEntry {
+  sidebarMaximized: boolean;
+  maximizedNavigationPage: boolean;
   page: Page;
   filter: SourceFilter;
   favoritesOnly: boolean;
@@ -131,6 +133,82 @@ let filter: SourceFilter = savedTabState.filter;
 let libraryQuery = "";
 let albumQuery = "";
 let sidebarCompact = (() => { try { return localStorage.getItem("maehwa.sidebar-compact.v1") === "true"; } catch { return false; } })();
+let sidebarMaximized = (() => { try { return localStorage.getItem("maehwa.sidebar-maximized.v1") === "true"; } catch { return false; } })();
+let sidebarExitAnimation: Animation | undefined;
+let leavingLibraryForItem = false;
+async function closeMaxLibraryBeforeOpening(): Promise<void> {
+  leavingLibraryForItem = true;
+  setSidebarMaximized(false, true, true);
+  const animation = sidebarExitAnimation;
+  if (animation) {
+    try { await animation.finished; } catch { /* The transition may have been cancelled. */ }
+    await Promise.resolve();
+  }
+  if (sidebarMaximized) setSidebarMaximized(false);
+  maximizedNavigationPage = false;
+  leavingLibraryForItem = false;
+}
+let sidebarBeforeMaxCompact = sidebarCompact;
+let maximizedNavigationPage = false;
+function setSidebarMaximized(value: boolean, persist = true, animateExit = false): void {
+  const host = app.querySelector<HTMLElement>(".left-panel-host");
+  const currentOverlay = host?.querySelector<HTMLElement>(".max-library-overlay");
+  if (!value && sidebarMaximized && currentOverlay && animateExit &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (sidebarExitAnimation) return;
+    currentOverlay.getAnimations().forEach((animation) => animation.cancel());
+    const width = currentOverlay.getBoundingClientRect().width;
+    const collapsedWidth = sidebarCompact ? 92 : expandedSidebarWidth();
+    const animation = currentOverlay.animate([
+      { clipPath: "inset(0px 0px 0px 0px)" },
+      { clipPath: `inset(0px ${Math.max(0, width - collapsedWidth)}px 0px 0px round 9px)` }
+    ], { duration: 280, easing: "cubic-bezier(.4,0,.7,1)", fill: "forwards" });
+    sidebarExitAnimation = animation;
+    void animation.finished.then(() => {
+      if (sidebarExitAnimation !== animation) return;
+      sidebarExitAnimation = undefined;
+      setSidebarMaximized(false, false);
+      if (!leavingLibraryForItem) {
+        syncNavigationHistory();
+        refreshHistoryButtons();
+      }
+      animation.cancel();
+      try { localStorage.setItem("maehwa.sidebar-maximized.v1", "false"); } catch { /* Storage unavailable. */ }
+    }).catch(() => undefined);
+    return;
+  }
+  if (sidebarExitAnimation) {
+    sidebarExitAnimation.cancel();
+    sidebarExitAnimation = undefined;
+  }
+  const startWidth = host?.querySelector(".sidebar")?.getBoundingClientRect().width;
+  if (value && !sidebarMaximized) sidebarBeforeMaxCompact = sidebarCompact;
+  const wasMaximized = sidebarMaximized;
+  sidebarMaximized = value;
+  if (value && !wasMaximized) maximizedNavigationPage = false;
+  if (!value && wasMaximized) setSidebarCompact(sidebarBeforeMaxCompact, false);
+  const workspace = app.querySelector<HTMLElement>(".workspace");
+  workspace?.classList.toggle("library-maximized", value);
+  if (workspace) {
+    const overlay = workspace.querySelector<HTMLElement>(".max-library-overlay");
+    if (overlay) {
+      overlay.hidden = !value;
+      if (value) {
+        const body = overlay.querySelector<HTMLElement>(".max-library-body");
+        if (body) body.innerHTML = renderMaximizedLibrary();
+      }
+    }
+    if (value && overlay && startWidth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      overlay.getAnimations().forEach((animation) => animation.cancel());
+      const width = overlay.getBoundingClientRect().width;
+      if (width > 0) overlay.animate([
+        { clipPath: `inset(0 ${Math.max(0, width - startWidth)}px 0 0 round 9px)` },
+        { clipPath: "inset(0px 0px 0px 0px)" }
+      ], { duration: 320, easing: "cubic-bezier(.2,.75,.25,1)" });
+    }
+  }
+  if (persist) { try { localStorage.setItem("maehwa.sidebar-maximized.v1", String(value)); } catch { /* Storage unavailable. */ } }
+}
 let sidebarAutoCollapsing = false;
 let librarySearchTracks: Track[] = [];
 let librarySortMode: LibrarySortMode = "default";
@@ -158,9 +236,13 @@ let shuffleHistory: Track[] = [];
 let shuffleHistoryIndex = -1;
 let queueOpen = false;
 let queueTab: QueueDrawerTab = "queue";
-let nowPlayingOpen = false;
+let nowPlayingOpen = (() => { try { return localStorage.getItem("maehwa.now-playing-open.v1") === "true"; } catch { return false; } })();
+function setNowPlayingOpen(value: boolean): void {
+  nowPlayingOpen = value;
+  try { localStorage.setItem("maehwa.now-playing-open.v1", String(value)); } catch { /* Storage is optional. */ }
+}
 let nowPlayingOpening = false;
-let lyricsPanelEnabled = false;
+let lyricsPanelEnabled = (() => { try { return localStorage.getItem("maehwa.lyrics-enabled.v1") === "true"; } catch { return false; } })();
 let lyricsEntryPending = false;
 let lyricsWordMode = true;
 let lyricsTrackId = "";
@@ -188,12 +270,117 @@ let playbackIntent: { playing: boolean; expiresAt: number } | null = null;
 let previousVolume = snapshot.volume > 0 ? snapshot.volume : 0.72;
 let pendingTrackSelection: { trackId: string; expiresAt: number } | null = null;
 let spotifyReady = false;
+let spotifyUser: Awaited<ReturnType<typeof spotifyCurrentUser>> = null;
+let profileRequest = 0;
+const emptyProfileTop = () => ({ shortArtists: [] as SpotifyTopArtist[], shortTracks: [] as Track[], mediumArtists: [] as SpotifyTopArtist[], longArtists: [] as SpotifyTopArtist[], loading: false, error: "" });
+let profileTop = emptyProfileTop();
+let profileTopOwner = "";
+let profileTopRequest = 0;
+let profileActivity: { track: Track; playedAt: string }[] = [];
+let profileActivityRequest = 0;
+let profileActivityExpanded = false;
+let profileActivityState: "idle" | "loading" | "ready" | "error" = "idle";
+
+async function loadProfileActivity(): Promise<void> {
+  if (!spotifyUser || profileActivityState === "loading") return;
+  const owner = spotifyUser.id;
+  const request = ++profileActivityRequest;
+  profileActivityState = "loading";
+  try {
+    const items = await spotifyRecentlyPlayed();
+    if (request !== profileActivityRequest || spotifyUser?.id !== owner) return;
+    profileActivity = items;
+    profileActivityState = "ready";
+  } catch {
+    if (request !== profileActivityRequest) return;
+    profileActivityState = "error";
+  }
+  if (page === "profile") {
+    const content = app.querySelector<HTMLElement>(".main-content");
+    if (content) content.innerHTML = pageRenderer.renderPage();
+  }
+}
+
+async function loadProfileTop(): Promise<void> {
+  if (!spotifyUser || profileTopOwner === spotifyUser.id && (profileTop.loading || !profileTop.error && profileTopOwner)) return;
+  const owner = spotifyUser.id;
+  const request = ++profileTopRequest;
+  profileTopOwner = owner;
+  profileTop = { ...emptyProfileTop(), loading: true };
+  const results = await Promise.allSettled([
+    spotifyTopArtists("short_term"), spotifyTopTracks("short_term"),
+    spotifyTopArtists("medium_term"), spotifyTopArtists("long_term"),
+  ]);
+  if (request !== profileTopRequest || spotifyUser?.id !== owner) return;
+  const [short, tracks, medium, long] = results;
+  profileTop = {
+    shortArtists: short.status === "fulfilled" ? short.value : [],
+    shortTracks: tracks.status === "fulfilled" ? tracks.value : [],
+    mediumArtists: medium.status === "fulfilled" ? medium.value : [],
+    longArtists: long.status === "fulfilled" ? long.value : [],
+    loading: false,
+    error: results.some((result) => result.status === "rejected") ? "일부 인기 항목을 불러오지 못했습니다." : "",
+  };
+  if (page === "profile") {
+    const content = app.querySelector<HTMLElement>(".main-content");
+    if (content) content.innerHTML = pageRenderer.renderPage();
+  }
+}
+
+async function refreshHeaderProfile(): Promise<void> {
+  const request = ++profileRequest;
+  if (!spotifyConnected()) {
+    spotifyUser = null;
+    patchHeaderProfile();
+    return;
+  }
+  const user = await spotifyCurrentUser();
+  if (request !== profileRequest || !spotifyConnected()) return;
+  spotifyUser = user;
+  patchHeaderProfile();
+  if (page === "profile") {
+    void loadProfileTop();
+    void loadProfileActivity();
+    const content = app.querySelector<HTMLElement>(".main-content");
+    if (content) content.innerHTML = pageRenderer.renderPage();
+  }
+}
+
+function patchHeaderProfile(): void {
+  const button = app.querySelector<HTMLElement>("[data-header-profile]");
+  if (!button) return;
+  const name = spotifyUser?.display_name || spotifyUser?.id || "사용자";
+  const image = safeUrl(spotifyUser?.images?.[0]?.url);
+  const avatar = button.querySelector<HTMLElement>(".header-profile-avatar");
+  const label = button.querySelector<HTMLElement>(".header-profile-name");
+  if (avatar) avatar.innerHTML = image ? `<img src="${esc(image)}" alt="">` : esc(name.slice(0, 1));
+  if (label) label.textContent = name;
+}
 let lastRenderedPage: Page | undefined;
 let navigationHistory: NavigationEntry[] = [];
 let navigationHistoryIndex = -1;
 let restoredTabScroll = false;
 let tabPersistenceTimer = 0;
 const app = document.querySelector<HTMLDivElement>("#app")!;
+app.addEventListener("click", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const button = event.target.closest<HTMLElement>(".max-sidebar-navigation [data-page], .max-sidebar-navigation [data-favorites]");
+  if (!button) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  topSearchOpen = false;
+  favoritesOnly = button.hasAttribute("data-favorites");
+  page = favoritesOnly ? "library" : button.dataset.page as Page;
+  filter = favoritesOnly ? "spotify" : (button.dataset.filter as SourceFilter | undefined) ?? "all";
+  clearPlaylistSelection();
+  libraryQuery = "";
+  librarySearchTracks = [];
+  librarySearchController.cancel();
+  maximizedNavigationPage = true;
+  renderCenterForNavigation();
+  const body = app.querySelector<HTMLElement>(".max-library-overlay");
+  if (body) body.scrollTop = 0;
+}, true);
 
 function persistCurrentTab(): void {
   const main = app.querySelector<HTMLElement>(".main-content");
@@ -218,22 +405,31 @@ function restoreSavedTabScroll(): void {
 
 async function restoreSavedSpotifyPlaylist(): Promise<void> {
   const id = savedTabState.selectedPlaylistId;
-  if (savedTabState.page !== "library" || savedTabState.filter !== "spotify" || !id || id === "liked-songs") return;
-  if (!spotifyPlaylistList.some((playlist) => playlist.id === id)) return;
-  await loadPlaylist(id, false, false, false);
-  restoreSavedTabScroll();
-  persistCurrentTab();
+  if (savedTabState.page !== "library" || savedTabState.filter !== "spotify" || !id || savedTabState.favoritesOnly) return;
+  try {
+    const items = id === "liked-songs" ? [...spotifyTracks] : await spotifyPlaylistTracks(id);
+    if (page !== "library" || filter !== "spotify" || selectedPlaylistId !== id || favoritesOnly) return;
+    selectedPlaylistTracks = items;
+    playQueue = items;
+    render();
+    restoreSavedTabScroll();
+    persistCurrentTab();
+  } catch (error) {
+    console.warn("[playlist restore] failed", error);
+    showNotice("마지막 플레이리스트의 곡을 불러오지 못했습니다.");
+  }
 }
 
 function currentNavigationEntry(): NavigationEntry {
-  return { page, filter, favoritesOnly, selectedPlaylistId, selectedPlaylistTracks: [...selectedPlaylistTracks], albumView, albumReturnPage, activeArtist, activeArtistId, activeArtistProfile, artistProfileError, artistReturnPage };
+  return { sidebarMaximized, maximizedNavigationPage, page, filter, favoritesOnly, selectedPlaylistId, selectedPlaylistTracks: [...selectedPlaylistTracks], albumView, albumReturnPage, activeArtist, activeArtistId, activeArtistProfile, artistProfileError, artistReturnPage };
 }
 
 function navigationEntryKey(entry: NavigationEntry): string {
-  return [entry.page, entry.filter, entry.favoritesOnly, entry.selectedPlaylistId ?? "", entry.albumView?.id ?? entry.albumView?.name ?? "", entry.activeArtistId || entry.activeArtist].join("|");
+  return [entry.sidebarMaximized, entry.maximizedNavigationPage, entry.page, entry.filter, entry.favoritesOnly, entry.selectedPlaylistId ?? "", entry.albumView?.id ?? entry.albumView?.name ?? "", entry.activeArtistId || entry.activeArtist].join("|");
 }
 
 function syncNavigationHistory(): void {
+  if (leavingLibraryForItem) return;
   const next = currentNavigationEntry();
   if (navigationHistoryIndex >= 0 && navigationEntryKey(navigationHistory[navigationHistoryIndex]) === navigationEntryKey(next)) {
     // Refresh the current entry's cached data without adding another history step.
@@ -249,11 +445,26 @@ function syncNavigationHistory(): void {
   persistCurrentTab();
 }
 
-function moveNavigationHistory(offset: -1 | 1): void {
+function refreshHistoryButtons(): void {
+  const back = app.querySelector<HTMLButtonElement>("[data-history-back]");
+  const forward = app.querySelector<HTMLButtonElement>("[data-history-forward]");
+  if (back) back.disabled = navigationHistoryIndex <= 0;
+  if (forward) forward.disabled = navigationHistoryIndex < 0 || navigationHistoryIndex >= navigationHistory.length - 1;
+}
+
+let historyTransitionPending = false;
+async function moveNavigationHistory(offset: -1 | 1): Promise<void> {
+  if (historyTransitionPending) return;
   const nextIndex = navigationHistoryIndex + offset;
   const entry = navigationHistory[nextIndex];
   if (!entry) return;
+  historyTransitionPending = true;
+  if (sidebarMaximized && !entry.sidebarMaximized) {
+    await closeMaxLibraryBeforeOpening();
+  }
   navigationHistoryIndex = nextIndex;
+  if (sidebarMaximized !== entry.sidebarMaximized) setSidebarMaximized(entry.sidebarMaximized, false);
+  maximizedNavigationPage = entry.maximizedNavigationPage;
   page = entry.page;
   filter = entry.filter;
   favoritesOnly = entry.favoritesOnly;
@@ -267,10 +478,13 @@ function moveNavigationHistory(offset: -1 | 1): void {
   artistProfileError = entry.artistProfileError;
   artistReturnPage = entry.artistReturnPage;
   renderCenterForNavigation();
+  historyTransitionPending = false;
 }
 
 function renderCenterForNavigation(): void {
   syncNavigationHistory();
+  const maxBody = app.querySelector<HTMLElement>(".max-library-body");
+  if (sidebarMaximized && maxBody) maxBody.innerHTML = renderMaximizedLibrary();
   const main = app.querySelector<HTMLElement>(".main-content");
   if (!main) return;
   main.innerHTML = pageRenderer.renderPage();
@@ -286,12 +500,15 @@ function renderCenterForNavigation(): void {
     });
     refreshCustomScrollbars(sidebar);
   }
-  app.querySelectorAll<HTMLElement>(".sidebar [data-page]").forEach((button) => {
+  app.querySelectorAll<HTMLElement>(".sidebar [data-page], .max-sidebar-navigation [data-page]").forEach((button) => {
     const destination = button.dataset.page as Page | undefined;
     const selected = destination === "library"
-      ? page === "library" && button.dataset.filter === filter && !favoritesOnly
+      ? page === "library" && (button.dataset.filter ?? "all") === filter && !favoritesOnly
       : destination === page;
     button.classList.toggle("selected", selected);
+  });
+  app.querySelectorAll<HTMLElement>(".sidebar [data-favorites], .max-sidebar-navigation [data-favorites]").forEach((button) => {
+    button.classList.toggle("selected", page === "library" && favoritesOnly);
   });
   // Add a direct, non-delegated pointer handler on the play button as a
   // resilient fallback for environments where delegated click events are
@@ -354,6 +571,7 @@ const panelSizing = createPanelSizing({
   closeNowPlaying: () => nowPlayingPanel.close(),
   windowWidth: () => window.innerWidth,
   setSidebarCompactState: (value) => { sidebarCompact = value; },
+  setSidebarMaximized,
   setNowPlayingWidthState: (value) => { nowPlayingWidth = value; },
   maxNowPlayingWidth,
   expandedSidebarWidth,
@@ -393,12 +611,13 @@ nowPlayingPanel = createNowPlayingPanel({
   app,
   windowWidth: () => window.innerWidth,
   sidebarCompact: () => sidebarCompact,
+  sidebarMaximized: () => sidebarMaximized,
   sidebarAutoCollapsing: () => sidebarAutoCollapsing,
   setSidebarAutoCollapsing: (value) => { sidebarAutoCollapsing = value; },
-  setSidebarCompact: (value) => setSidebarCompact(value),
+  setSidebarCompact: (value) => setSidebarCompact(value, false),
   nowPlayingWidth: () => nowPlayingWidth,
   maxNowPlayingWidth,
-  setNowPlayingOpen: (value) => { nowPlayingOpen = value; },
+  setNowPlayingOpen,
   setNowPlayingOpening: (value) => { nowPlayingOpening = value; },
   nowPlayingClosing: () => nowPlayingClosing,
   setNowPlayingClosing: (value) => { nowPlayingClosing = value; },
@@ -840,7 +1059,7 @@ const spotifyConnection = createSpotifyConnection({
   showNotice,
 });
 const disconnectSpotifyAccount = createSpotifyDisconnect({
-  disconnect: disconnectSpotify,
+  disconnect: () => { ++profileRequest; ++profileActivityRequest; profileActivity = []; profileActivityState = "idle"; spotifyUser = null; disconnectSpotify(); },
   destroyPlayer: () => spotifyPlayer.destroy(),
   setReady: (value) => { spotifyReady = value; },
   setSpotifyTracks: (value) => { spotifyTracks = value; },
@@ -957,6 +1176,10 @@ const { favoriteTrackList, activeTracks } = libraryTrackSelectors;
 
 const pageRenderer = createPageRenderer({
   page: () => page,
+  spotifyUser: () => spotifyUser,
+  profileTopItems: () => profileTop,
+  profileActivity: () => ({ items: profileActivity, state: profileActivityState }),
+  profileActivityExpanded: () => profileActivityExpanded,
   artist: () => activeArtist,
   artistProfile: () => activeArtistProfile,
   artistProfileLoading: () => artistProfileLoading,
@@ -1004,6 +1227,8 @@ const panelControls = createWindowAndPanelControls({
   isTauriRuntime,
   isSidebarCompact: () => sidebarCompact,
   setSidebarCompact,
+  isSidebarMaximized: () => sidebarMaximized,
+  setSidebarMaximized: (value) => { setSidebarMaximized(value); },
   getNowPlayingWidth: () => nowPlayingWidth,
   setNowPlayingWidth: (width, persist) => setNowPlayingWidth(width, persist),
   markOverflowingTitles: markOverflowingAlbumTitles,
@@ -1065,6 +1290,9 @@ function render(): void {
     nowPlayingOpening,
     nowPlayingWidth,
     sidebarCompact,
+    sidebarMaximized,
+    maximizedLibrary: renderMaximizedLibrary(),
+    collapsedNowPlaying: nowPlayingContent.renderPanel(),
     sidebarAutoCollapsing,
     expandedSidebarWidth: expandedSidebarWidth(),
     maxNowPlayingWidth: maxNowPlayingWidth(),
@@ -1079,6 +1307,7 @@ function render(): void {
     brandLogo,
     spotifyIconAsset,
     spotifyConnected: spotifyConnected(),
+    spotifyUser,
     spotifyReady: hasSpotifyClientId(),
     icon,
     artMarkup,
@@ -1147,8 +1376,28 @@ function render(): void {
 }
 
 function clearPlaylistSelection(): void {
+  loadPlaylist.cancel();
   selectedPlaylistId = null;
   selectedPlaylistTracks = [];
+}
+
+function renderMaximizedLibrary(): string {
+  if (!sidebarMaximized) return "";
+  if (maximizedNavigationPage && page === "library" && filter === "all" && !favoritesOnly) {
+    return `<section class="max-library">${pageRenderer.renderLibrary({ filter: "all", selectedPlaylistId: null, favoritesOnly: false })}</section>`;
+  }
+  if (maximizedNavigationPage && !(page === "library" && filter === "spotify" && !favoritesOnly && !selectedPlaylistId)) {
+    return `<section class="max-library">${pageRenderer.renderPage()}</section>`;
+  }
+  const card = (name: string, image: string | undefined, kind: string, attributes: string) =>
+    `<button type="button" class="max-library-card ${kind === "아티스트" ? "is-artist" : ""}" ${attributes}><span class="max-library-art">${image ? `<img src="${esc(safeUrl(image))}" alt="">` : icon("music")}</span><b>${esc(name)}</b><small>${esc(kind)}</small></button>`;
+  const cards = [
+    ...(spotifyConnected() ? [card("좋아요 표시한 곡", undefined, "플레이리스트", 'data-playlist="liked-songs"')] : []),
+    ...spotifyPlaylistList.map((item) => card(item.name, item.images?.[0]?.url, "플레이리스트", `data-playlist="${esc(item.id)}"`)),
+    ...spotifyFollowingList.map((item) => card(item.name, item.image, "아티스트", `data-open-artist="${esc(item.name)}" data-open-artist-id="${esc(item.id)}"`)),
+    ...spotifySavedAlbumList.map((item) => card(item.name, item.image, "앨범", `data-open-saved-album="${esc(item.id)}"`)),
+  ].join("");
+  return `<section class="max-library"><header><h1>내 라이브러리</h1></header><div class="max-library-grid">${cards || "<p>Spotify를 연결하면 라이브러리가 표시됩니다.</p>"}</div></section>`;
 }
 
 function renderSpotifySidebarPlaylists(): string {
@@ -1220,7 +1469,12 @@ function patchTrackRowPlaybackState(): void {
   patchTrackRows({ app, current, snapshot, icon, albumPlaybackStatus: () => "" });
 }
 
-function openCurrentAlbum(): Promise<void> { return openAlbumPage(); }
+function openCurrentAlbum(track?: Track): Promise<void> { return openAlbumPage(track); }
+
+function openListedAlbum(id: string): void {
+  const track = [...selectedPlaylistTracks, ...tracks, ...favoriteTracks, ...librarySearchTracks, ...(albumView?.tracks ?? []), ...playQueue].find((item) => item.id === id);
+  if (track) void openCurrentAlbum(track);
+}
 
 function closeAlbumCoverOverlay(): void {
   const overlay = app.querySelector<HTMLElement>("[data-album-cover-overlay]");
@@ -1397,6 +1651,15 @@ function bindEvents(centerOnly = false): void {
     app.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
+      const maxArtist = target.closest<HTMLElement>(".max-library [data-open-artist]");
+      if (maxArtist) {
+        event.preventDefault();
+        event.stopPropagation();
+        const artist = maxArtist.dataset.openArtist ?? "";
+        const id = maxArtist.dataset.openArtistId ?? "";
+        void closeMaxLibraryBeforeOpening().then(() => openArtistProfileView(artist, id));
+        return;
+      }
       if (target.closest("[data-cover-overlay-close]")) {
         event.preventDefault();
         closeAlbumCoverOverlay();
@@ -1420,6 +1683,13 @@ function bindEvents(centerOnly = false): void {
         event.preventDefault();
         event.stopPropagation();
         showCoverOverlay(artistImage.dataset.coverArtwork ?? "", artistImage.dataset.coverTitle ?? "아티스트", artistImage);
+        return;
+      }
+      const listedAlbum = target.closest<HTMLElement>("[data-track-album]");
+      if (listedAlbum) {
+        event.preventDefault();
+        event.stopPropagation();
+        openListedAlbum(listedAlbum.dataset.trackAlbum ?? "");
         return;
       }
       if (target.closest<HTMLElement>("[data-open-album]")) {
@@ -1485,6 +1755,13 @@ function bindEvents(centerOnly = false): void {
         showCoverOverlay(artistImage.dataset.coverArtwork ?? "", artistImage.dataset.coverTitle ?? "아티스트", artistImage);
         return;
       }
+      const listedAlbum = target.closest<HTMLElement>("[data-track-album]");
+      if (listedAlbum) {
+        event.preventDefault();
+        event.stopPropagation();
+        openListedAlbum(listedAlbum.dataset.trackAlbum ?? "");
+        return;
+      }
       if (target.closest<HTMLElement>("[data-open-album]")) {
         event.preventDefault();
         event.stopPropagation();
@@ -1502,6 +1779,71 @@ function bindEvents(centerOnly = false): void {
   initCustomTooltips(app);
   panelControls.bind();
   bindGlobalClickDispatcher(app, (target) => {
+    if (target.closest("[data-open-now-playing-rail]")) {
+      if (!nowPlayingOpen && !nowPlayingClosing) nowPlayingPanel.open();
+      return true;
+    }
+    const maxPlaylist = target.closest<HTMLElement>(".max-library [data-playlist]");
+    if (maxPlaylist?.dataset.playlist) {
+      const id = maxPlaylist.dataset.playlist;
+      void closeMaxLibraryBeforeOpening().then(() => loadPlaylist(id, true, true, true));
+      return true;
+    }
+    const maxAlbum = target.closest<HTMLElement>(".max-library [data-open-saved-album]");
+    const maxArtist = target.closest<HTMLElement>(".max-library [data-open-artist]");
+    if (maxAlbum || maxArtist) {
+      const albumId = maxAlbum?.dataset.openSavedAlbum;
+      const artist = maxArtist?.dataset.openArtist ?? "";
+      const artistId = maxArtist?.dataset.openArtistId ?? "";
+      void closeMaxLibraryBeforeOpening().then(() => {
+        if (albumId) void openSavedAlbumView(albumId);
+        else if (artist) openArtistProfileView(artist, artistId);
+      });
+      return true;
+    }
+    if (target.closest("[data-sidebar-maximize]")) {
+      if (sidebarMaximized) setSidebarMaximized(false, true, true);
+      else {
+        setSidebarMaximized(true);
+        syncNavigationHistory();
+        refreshHistoryButtons();
+      }
+      return true;
+    }
+    if (target.closest("[data-profile-activity-toggle]")) {
+      profileActivityExpanded = !profileActivityExpanded;
+      const content = app.querySelector<HTMLElement>(".main-content");
+      if (content) content.innerHTML = pageRenderer.renderPage();
+      return true;
+    }
+    const activityTrack = target.closest<HTMLElement>("[data-profile-activity]");
+    if (activityTrack) {
+      const tracks = profileActivity.map((item) => item.track);
+      const track = tracks[Number(activityTrack.dataset.profileActivity)];
+      if (track) void playTrack(track, tracks, "최근 활동");
+      return true;
+    }
+    const profileTrack = target.closest<HTMLElement>("[data-profile-track]");
+    if (profileTrack) {
+      const track = profileTop.shortTracks[Number(profileTrack.dataset.profileTrack)];
+      if (track) void playTrack(track, profileTop.shortTracks, "최근 4주 인기 트랙");
+      return true;
+    }
+    if (target.closest("[data-open-user-spotify]")) {
+      if (spotifyUser) {
+        const url = `https://open.spotify.com/user/${encodeURIComponent(spotifyUser.id)}`;
+        void openUrl(url).catch(() => showNotice("Spotify 프로필을 열지 못했습니다."));
+      }
+      return true;
+    }
+    if (target.closest("[data-header-profile]")) {
+      page = "profile";
+      profileActivityExpanded = false;
+      void loadProfileTop();
+      void loadProfileActivity();
+      render();
+      return true;
+    }
     if (target.closest("[data-history-back]")) { moveNavigationHistory(-1); return true; }
     if (target.closest("[data-history-forward]")) { moveNavigationHistory(1); return true; }
     if (target.closest("[data-queue]")) {
@@ -1520,11 +1862,14 @@ function bindEvents(centerOnly = false): void {
       lyricsSynced: () => Boolean(currentLyrics?.synced),
       seekLyrics: (time) => { snapshot = { ...snapshot, position: time }; patchProgress(); void seek(time); },
       lyricsEnabled: () => lyricsPanelEnabled,
-      setLyricsEnabled: (enabled) => { lyricsPanelEnabled = enabled; },
+      setLyricsEnabled: (enabled) => {
+        lyricsPanelEnabled = enabled;
+        try { localStorage.setItem("maehwa.lyrics-enabled.v1", String(enabled)); } catch { /* Storage is optional. */ }
+      },
       setLyricsEntryPending: (pending) => { lyricsEntryPending = pending; },
-      nowPlayingPanelExists: () => Boolean(app.querySelector(".now-playing-panel")),
+      nowPlayingPanelExists: () => Boolean(app.querySelector(".now-playing-slot .now-playing-panel")),
       openNowPlaying: () => nowPlayingPanel.open(),
-      compactSidebar: () => setSidebarCompact(true),
+      compactSidebar: () => setSidebarCompact(true, false),
       updateLyricsCard: lyricsUi.updateCard,
       abortLyricsLoad: () => lyricsLoader.abort(),
       ensureLyricsLoaded: () => { void ensureLyricsLoaded(); },
@@ -1537,7 +1882,7 @@ function bindEvents(centerOnly = false): void {
       openCurrentAlbum: () => { void openCurrentAlbum(); },
       closeNowPlaying: () => nowPlayingPanel.close(),
       nowPlayingOpen: () => nowPlayingOpen,
-      setNowPlayingOpen: (open) => { nowPlayingOpen = open; },
+      setNowPlayingOpen,
       setQueueTab: (tab) => { queueTab = tab; },
       showQueuePanel: (show) => nowPlayingPanel.showQueue(show),
       render,
@@ -1577,6 +1922,7 @@ function bindEvents(centerOnly = false): void {
     loadPlaylist: (id, selected, preserveScroll, autoScroll) => { void loadPlaylist(id, selected, preserveScroll, autoScroll); },
     current: () => current,
     render,
+    navigate: renderCenterForNavigation,
     scrollToCurrentTrack,
     setSortMode: (value) => { librarySortMode = value; },
     sortOpen: () => librarySortOpen,
@@ -1614,7 +1960,7 @@ function bindEvents(centerOnly = false): void {
       librarySearchTracks = [];
       librarySearchController.cancel();
       clearPlaylistSelection();
-      render();
+      renderCenterForNavigation();
     },
   });
   bindLibrarySourceEvents({
@@ -1683,6 +2029,7 @@ function rescan(folder: string): Promise<void> { return localImport.rescan(folde
 
 async function connectSpotify(switchPage = true): Promise<void> {
   await spotifyConnection(switchPage);
+  void refreshHeaderProfile();
   if (!switchPage) {
     page = savedTabState.page;
     filter = savedTabState.filter;
@@ -1754,6 +2101,7 @@ startAppLifecycle({
   nowPlayingOpen: () => nowPlayingOpen,
   windowWidth: () => window.innerWidth,
   sidebarCompact: () => sidebarCompact,
+  sidebarMaximized: () => sidebarMaximized,
   compactSidebar: () => setSidebarCompact(true),
   shouldSyncLyrics: () => nowPlayingOpen && snapshot.playing && Boolean(currentLyrics?.synced),
   updateSyncedLyrics,

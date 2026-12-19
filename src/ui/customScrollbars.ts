@@ -153,7 +153,6 @@ function updateControl(host: HTMLElement, control?: ScrollbarControl): void {
   control.element.classList.toggle("custom-scrollbar-panel-edge", Boolean(adjacentPanel));
   control.thumb.classList.toggle("custom-scrollbar-panel-edge", Boolean(adjacentPanel));
   if (vertical) {
-    const panelLeft = adjacentPanel ? workspace!.querySelector<HTMLElement>(".now-playing-panel")?.getBoundingClientRect().left : undefined;
     const playlistRail = host.classList.contains("spotify-sidebar-playlists");
     const compactSidebar = playlistRail && host.closest(".sidebar")?.classList.contains("is-compact");
     const railWidth = playlistRail ? 4 : adjacentPanel ? 6 : 8;
@@ -161,7 +160,7 @@ function updateControl(host: HTMLElement, control?: ScrollbarControl): void {
     // sidebar, align it to the playlist area's right edge like other rails.
     const railLeft = playlistRail
       ? compactSidebar ? Math.max(0, rect.left - 5) : rect.right + 4
-      : (panelLeft !== undefined ? Math.min(rect.right, panelLeft) : rect.right) - railWidth;
+      : host.classList.contains("lyrics-scroll") ? rect.left : rect.right - railWidth;
     control.element.style.left = `${railLeft}px`;
     control.element.style.top = `${rect.top + 3}px`;
     control.element.style.width = `${railWidth}px`;

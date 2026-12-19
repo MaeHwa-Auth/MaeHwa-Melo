@@ -1,5 +1,5 @@
 export type TrackSource = "local" | "spotify";
-export type AppPage = "home" | "library" | "settings" | "album" | "artist";
+export type AppPage = "home" | "library" | "settings" | "album" | "artist" | "profile";
 
 export interface Track {
   id: string;

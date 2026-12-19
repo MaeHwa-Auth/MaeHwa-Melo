@@ -17,6 +17,10 @@ type Page = import("../../types").AppPage;
 type Filter = "all" | "local" | "spotify";
 
 interface PageRendererOptions {
+  profileActivityExpanded: () => boolean;
+  profileActivity: () => { items: { track: Track; playedAt: string }[]; state: "idle" | "loading" | "ready" | "error" };
+  profileTopItems: () => { shortArtists: import("../../services/spotify").SpotifyTopArtist[]; shortTracks: Track[]; mediumArtists: import("../../services/spotify").SpotifyTopArtist[]; longArtists: import("../../services/spotify").SpotifyTopArtist[]; loading: boolean; error: string };
+  spotifyUser: () => import("../../services/spotify").SpotifyCurrentUser | null;
   page: () => Page;
   artist: () => string;
   artistProfile: () => SpotifyArtistProfile | null;
@@ -58,12 +62,12 @@ export function createPageRenderer(options: PageRendererOptions) {
     return renderAlbumPage({ album, currentSource: options.current()?.source, query: options.albumQuery(), view: options.libraryView(), sortTracks, renderPlaylistHeader: renderHeader, renderToolbar, renderTrackTable: (items) => renderTrackTable(items, trackOptions()), renderAlbumGrid: (items) => renderAlbumGrid(items, albumOptions()), renderEmpty: renderEmptyState });
   }
 
-  function renderLibrary(): string {
+  function renderLibrary(selection?: { filter: Filter; selectedPlaylistId: string | null; favoritesOnly: boolean }): string {
     const favoriteIds = options.favoriteIds();
-    const filter = options.filter();
-    const selectedPlaylistId = options.selectedPlaylistId();
-    const selectedPlaylistTracks = options.selectedPlaylistTracks();
-    const favoritesOnly = options.favoritesOnly();
+    const filter = selection?.filter ?? options.filter();
+    const selectedPlaylistId = selection ? selection.selectedPlaylistId : options.selectedPlaylistId();
+    const selectedPlaylistTracks = selectedPlaylistId ? options.selectedPlaylistTracks() : [];
+    const favoritesOnly = selection?.favoritesOnly ?? options.favoritesOnly();
     const tracks = options.tracks();
     const visibleTracks = favoritesOnly ? options.activeTracks() : selectedPlaylistId ? selectedPlaylistTracks : filter === "all" ? tracks : tracks.filter((track) => track.source === filter);
     const albumCount = new Set(visibleTracks.map(albumGroupingKey)).size;
@@ -102,6 +106,27 @@ export function createPageRenderer(options: PageRendererOptions) {
   function renderPage(): string {
     const page = options.page();
     const album = options.album();
+    if (page === "profile") {
+      const user = options.spotifyUser();
+      const name = user?.display_name || user?.id || "사용자";
+      const image = safeUrl(user?.images?.[0]?.url);
+      const avatar = `${image ? `<img src="${esc(image)}" alt="">` : esc(name.slice(0, 1))}`;
+      const imageControl = user ? `<button type="button" class="account-profile-image" data-open-user-spotify aria-label="Spotify 프로필 열기" title="Spotify 프로필 열기">${avatar}</button>` : `<div class="account-profile-image">${avatar}</div>`;
+      const top = options.profileTopItems();
+      const artistList = (items: typeof top.shortArtists) => items.map((artist, index) => `<li><button type="button" data-open-artist="${esc(artist.name)}" data-open-artist-id="${esc(artist.id)}"><span class="profile-rank">${index + 1}</span>${artist.image ? `<img src="${esc(safeUrl(artist.image))}" alt="">` : ""}<b>${esc(artist.name)}</b></button></li>`).join("");
+      const trackList = top.shortTracks.map((track, index) => `<li><button type="button" data-profile-track="${index}" aria-label="${esc(track.title)} 재생"><span class="profile-rank">${index + 1}</span>${track.artwork ? `<img src="${esc(safeUrl(track.artwork))}" alt="">` : ""}<span><b>${esc(track.title)}</b><small>${esc(track.artist)}</small></span></button></li>`).join("");
+      const topSection = (title: string, list: string) => `<section class="account-profile-card"><h2>${title}</h2>${list ? `<ol class="profile-top-list">${list}</ol>` : `<p>${top.loading ? "불러오는 중…" : esc(top.error || "표시할 항목이 없습니다.")}</p>`}</section>`;
+      const rankings = user ? `<div class="profile-rankings">${topSection("최근 4주 인기 아티스트", artistList(top.shortArtists))}${topSection("최근 4주 인기 트랙", trackList)}${topSection("최근 6개월 인기 아티스트", artistList(top.mediumArtists))}${topSection("최근 1년 인기 아티스트", artistList(top.longArtists))}</div>` : "";
+      const activity = options.profileActivity();
+      const activityExpanded = options.profileActivityExpanded();
+      const activityList = (activityExpanded ? activity.items : activity.items.slice(0, 5)).map(({ track, playedAt }, index) => {
+        const date = new Date(playedAt);
+        const time = Number.isNaN(date.getTime()) ? "" : date.toLocaleString("ko-KR");
+        return `<li><button type="button" data-profile-activity="${index}">${track.artwork ? `<img src="${esc(safeUrl(track.artwork))}" alt="">` : ""}<span><b>${esc(track.title)}</b><small>${esc(track.artist)} · ${esc(time)}</small></span></button></li>`;
+      }).join("");
+      const activitySection = user ? `<section class="account-profile-card"><h2>최근 활동</h2>${activityList ? `<ol class="profile-top-list">${activityList}</ol>${activity.items.length > 5 ? `<button type="button" class="secondary-button profile-activity-toggle" data-profile-activity-toggle aria-expanded="${activityExpanded}">${activityExpanded ? "접기" : "더보기"}</button>` : ""}` : `<p>${activity.state === "loading" ? "불러오는 중…" : activity.state === "error" ? "최근 활동을 불러오지 못했습니다. Spotify 재연결 후 다시 시도해 주세요." : "최근 재생 기록이 없습니다."}</p>`}</section>` : "";
+      return `<section class="account-profile-page"><div class="account-profile-hero">${imageControl}<div><span class="eyebrow">MAEHWA MELO · 사용자 프로필</span><h1>${esc(name)}</h1><p>${user ? "Spotify 계정 연결됨" : options.spotifyConnected() ? "Spotify 프로필을 불러올 수 없습니다." : "Spotify 계정이 연결되지 않았습니다."}</p></div></div>${activitySection}${rankings}</section>`;
+    }
     if (page === "artist") return renderArtist();
     if (page === "album" && album) return renderAlbum(album);
     if (page === "settings") return renderSettings();
@@ -109,5 +134,5 @@ export function createPageRenderer(options: PageRendererOptions) {
     return renderHome();
   }
 
-  return { renderPage };
+  return { renderPage, renderLibrary };
 }

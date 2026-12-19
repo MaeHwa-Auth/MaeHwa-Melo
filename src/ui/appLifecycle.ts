@@ -5,6 +5,7 @@ interface AppLifecycleOptions {
   nowPlayingOpen: () => boolean;
   windowWidth: () => number;
   sidebarCompact: () => boolean;
+  sidebarMaximized: () => boolean;
   compactSidebar: () => void;
   shouldSyncLyrics: () => boolean;
   updateSyncedLyrics: () => void;
@@ -21,7 +22,7 @@ export function startAppLifecycle(options: AppLifecycleOptions): void {
   // Intro fallback: dismiss it after five seconds if initialization is delayed.
   window.setTimeout(options.dismissIntro, 5000);
   window.addEventListener("resize", () => {
-    if (options.nowPlayingOpen() && options.windowWidth() <= 1000 && !options.sidebarCompact()) options.compactSidebar();
+    if (options.nowPlayingOpen() && options.windowWidth() <= 1000 && !options.sidebarCompact() && !options.sidebarMaximized()) options.compactSidebar();
   });
   window.setInterval(() => {
     if (options.shouldSyncLyrics()) options.updateSyncedLyrics();

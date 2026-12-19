@@ -19,9 +19,9 @@ interface OpenAlbumPageOptions {
   showNotice: (message: string) => void;
 }
 
-export function createOpenAlbumPage(options: OpenAlbumPageOptions): () => Promise<void> {
-  async function openCurrentAlbum(): Promise<void> {
-    const track = options.current();
+export function createOpenAlbumPage(options: OpenAlbumPageOptions): (selectedTrack?: Track) => Promise<void> {
+  async function openCurrentAlbum(selectedTrack?: Track): Promise<void> {
+    const track = selectedTrack ?? options.current();
     if (!track) return;
     options.setAlbumQuery("");
     options.setAlbumReturnPage(options.page() === "album" ? options.albumReturnPage() : options.page());

@@ -13,6 +13,7 @@ const SPOTIFY_SCOPES = [
   "user-read-private",
   "user-follow-read",
   "user-top-read",
+  "user-read-recently-played",
   "user-library-read",
   "playlist-read-private",
   "playlist-read-collaborative",
@@ -626,6 +627,13 @@ export async function spotifyTopTracks(time_range: "short_term" | "medium_term" 
   return (result.items ?? []).map(toTrack);
 }
 
+export async function spotifyRecentlyPlayed(): Promise<{ track: Track; playedAt: string }[]> {
+  const result = await spotifyRequest<{ items?: { track?: SpotifyRawTrack | null; played_at: string }[] }>(
+    "https://api.spotify.com/v1/me/player/recently-played?limit=50"
+  );
+  return (result.items ?? []).flatMap((item) => item.track ? [{ track: toTrack(item.track), playedAt: item.played_at }] : []);
+}
+
 export interface SpotifyTopArtist {
   id: string;
   name: string;
@@ -1042,10 +1050,20 @@ export async function getLivePlaybackState(): Promise<{
   }
 }
 
+export interface SpotifyCurrentUser {
+  id: string;
+  display_name?: string | null;
+  images?: { url: string }[];
+  followers?: { total?: number } | null;
+  country?: string | null;
+  product?: string | null;
+  external_urls?: { spotify?: string };
+}
+
 // Current user profile
-export async function spotifyCurrentUser(): Promise<{ id: string; display_name?: string; images?: { url: string }[] } | null> {
+export async function spotifyCurrentUser(): Promise<SpotifyCurrentUser | null> {
   try {
-    const result = await spotifyRequest<{ id: string; display_name?: string; images?: { url: string }[] }>(
+    const result = await spotifyRequest<SpotifyCurrentUser>(
       "https://api.spotify.com/v1/me"
     );
     return result ?? null;

@@ -16,6 +16,7 @@ interface LibraryPageEventsOptions {
   loadPlaylist: (id: string, selected: boolean, preserveScroll: boolean, autoScroll: boolean) => void;
   current: () => Track | null;
   render: () => void;
+  navigate: () => void;
   scrollToCurrentTrack: () => void;
   setSortMode: (mode: LibrarySortMode) => void;
   sortOpen: () => boolean;
@@ -49,7 +50,7 @@ interface LibraryPageEventsOptions {
 }
 
 export function bindLibraryPageEvents(options: LibraryPageEventsOptions): void {
-  options.app.querySelector<HTMLElement>("[data-favorites]")?.addEventListener("click", options.openFavorites);
+  options.app.querySelectorAll<HTMLElement>("[data-favorites]").forEach((button) => button.addEventListener("click", options.openFavorites));
   options.app.querySelectorAll<HTMLElement>("[data-page]").forEach((element) => element.addEventListener("click", () => {
     options.closeTopSearch();
     options.setPage(element.dataset.page as Page);
@@ -61,7 +62,7 @@ export function bindLibraryPageEvents(options: LibraryPageEventsOptions): void {
       options.setFilter("all");
       options.clearPlaylistSelection();
     }
-    options.render();
+    options.navigate();
     if (options.getPage() === "library") options.scrollToCurrentTrack();
   }));
   options.app.querySelector<HTMLElement>("[data-sort-toggle]")?.addEventListener("click", () => { options.setSortOpen(!options.sortOpen()); options.render(); });

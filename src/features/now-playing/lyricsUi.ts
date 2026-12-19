@@ -85,7 +85,7 @@ export function createLyricsUi(options: LyricsUiOptions) {
   }
 
   function updateCard(): void {
-    const panel = options.app.querySelector<HTMLElement>(".now-playing-panel");
+    const panel = options.app.querySelector<HTMLElement>(".now-playing-slot .now-playing-panel");
     if (!panel) return;
     const existing = panel.querySelector<HTMLElement>(".now-playing-lyrics");
     if (!options.enabled()) {

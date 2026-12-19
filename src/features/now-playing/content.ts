@@ -41,9 +41,11 @@ export function createNowPlayingContent(options: NowPlayingContentOptions) {
     const template = document.createElement("template");
     template.innerHTML = renderPanel();
     const replacement = template.content.firstElementChild;
-    const panel = options.app.querySelector<HTMLElement>(".now-playing-panel:not(.queue-drawer)");
+    const railContent = options.app.querySelector<HTMLElement>(".now-playing-rail-content");
+    if (railContent && replacement) railContent.replaceChildren(replacement.cloneNode(true));
+    const panel = options.app.querySelector<HTMLElement>(".now-playing-slot .now-playing-panel:not(.queue-drawer)");
     if (panel && replacement) panel.replaceWith(replacement);
-    options.app.querySelector<HTMLElement>(".now-playing-panel [data-like]")?.addEventListener("click", () => { if (current) options.toggleFavorite(current.id); });
+    options.app.querySelector<HTMLElement>(".now-playing-slot .now-playing-panel [data-like]")?.addEventListener("click", () => { if (current) options.toggleFavorite(current.id); });
     options.updateSyncedLyrics();
   }
 

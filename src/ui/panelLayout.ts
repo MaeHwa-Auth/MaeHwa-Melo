@@ -46,7 +46,7 @@ export function observeResponsiveLayout(app: ParentNode, isResizing: () => boole
     trackColumnsObserver.observe(mainContent);
   }
 
-  const nowPlayingPanel = app.querySelector<HTMLElement>(".now-playing-panel");
+  const nowPlayingPanel = app.querySelector<HTMLElement>(".now-playing-slot .now-playing-panel");
   if (nowPlayingPanel) {
     nowPlayingTypographyObserver = new ResizeObserver(refresh);
     nowPlayingTypographyObserver.observe(nowPlayingPanel);
