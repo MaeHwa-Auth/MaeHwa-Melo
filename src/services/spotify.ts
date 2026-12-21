@@ -781,10 +781,6 @@ function loadSdk(): Promise<void> {
     document.head.appendChild(script);
   });
 
-  sdkPromise = sdkPromise.catch((error: unknown) => {
-    sdkPromise = null;
-    throw error;
-  });
   return sdkPromise;
 }
 
@@ -807,7 +803,6 @@ export class SpotifyPlayer {
   private deviceId = "";
   private ticker: number | undefined;
   private playRequestChain: Promise<void> = Promise.resolve();
-  private cancelReadyWait: (() => void) | undefined;
 
   async connect(
     onTrack: (
@@ -837,25 +832,8 @@ export class SpotifyPlayer {
         },
       });
 
-      let resolveReady: () => void = () => {};
-      let rejectReady: (error: Error) => void = () => {};
-      const ready = new Promise<void>((resolve, reject) => {
-        resolveReady = resolve;
-        rejectReady = reject;
-      });
-      // Register a handler immediately even if connect() itself rejects first.
-      void ready.catch(() => undefined);
-      const readyTimeout = window.setTimeout(() => {
-        rejectReady(new Error("Spotify 재생기 준비 시간이 초과되었습니다. 다시 연결해 주세요."));
-      }, 30000);
-      this.cancelReadyWait = () => {
-        window.clearTimeout(readyTimeout);
-        rejectReady(new Error("Spotify 재생기 연결이 종료되었습니다."));
-      };
       this.player.addListener("ready", (event) => {
         this.deviceId = (event as { device_id: string }).device_id;
-        window.clearTimeout(readyTimeout);
-        resolveReady();
         window.dispatchEvent(
           new CustomEvent("maehwa:notice", {
             detail: "Spotify Player 준비 완료 · Spotify Premium 필요",
@@ -867,26 +845,21 @@ export class SpotifyPlayer {
         this.deviceId = "";
       });
 
-      this.player.addListener("account_error", () => {
-        rejectReady(new Error("Spotify Premium 계정으로 로그인해 주세요."));
+      this.player.addListener("account_error", () =>
         window.dispatchEvent(
           new CustomEvent("maehwa:notice", {
             detail: "Spotify Premium 계정으로 로그인해 주세요.",
           })
-        );
-      });
+        )
+      );
 
-      this.player.addListener("authentication_error", (event) => {
-        rejectReady(new Error(`Spotify 인증 오류: ${(event as { message: string }).message}`));
+      this.player.addListener("authentication_error", (event) =>
         window.dispatchEvent(
           new CustomEvent("maehwa:notice", {
             detail: `Spotify 인증 오류: ${(event as { message: string }).message}`,
           })
-        );
-      });
-      this.player.addListener("initialization_error", (event) => {
-        rejectReady(new Error(`Spotify 재생기 초기화 오류: ${(event as { message: string }).message}`));
-      });
+        )
+      );
 
       this.player.addListener("playback_error", (event) =>
         window.dispatchEvent(
@@ -915,9 +888,6 @@ export class SpotifyPlayer {
         this.destroy();
         throw new Error("Spotify Player에 연결하지 못했습니다.");
       }
-      await ready;
-      window.clearTimeout(readyTimeout);
-      this.cancelReadyWait = undefined;
 
       this.ticker = window.setInterval(() => {
         void this.player?.getCurrentState().then((s) => {
@@ -1002,9 +972,6 @@ export class SpotifyPlayer {
   }
 
   destroy(): void {
-    this.cancelReadyWait?.();
-    this.cancelReadyWait = undefined;
-    this.deviceId = "";
     if (this.ticker !== undefined) window.clearInterval(this.ticker);
     this.player?.disconnect();
     this.player = null;
