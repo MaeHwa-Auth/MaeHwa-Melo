@@ -17,7 +17,8 @@ interface SpotifyConnectionOptions {
 }
 
 export function createSpotifyConnection(options: SpotifyConnectionOptions) {
-  return async function connectSpotify(switchPage = true): Promise<void> {
+  let pending: Promise<void> | null = null;
+  async function connect(switchPage: boolean): Promise<void> {
     if (options.isReady()) {
       if (switchPage) {
         options.setSpotifyLibraryPage();
@@ -42,6 +43,22 @@ export function createSpotifyConnection(options: SpotifyConnectionOptions) {
       if (error instanceof Error && error.message.includes("Spotify")) options.showNotice(error.message);
       else options.showNotice(typeof error === "string" ? error : "Spotify 연결에 실패했습니다.");
       options.render();
+    }
+  }
+  return async function connectSpotify(switchPage = true): Promise<void> {
+    if (pending) {
+      await pending;
+      if (switchPage && options.isReady()) {
+        options.setSpotifyLibraryPage();
+        options.render();
+      }
+      return;
+    }
+    pending = connect(switchPage);
+    try {
+      await pending;
+    } finally {
+      pending = null;
     }
   };
 }
